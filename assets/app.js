@@ -179,7 +179,10 @@
       var boundary = hay.charAt(at - 1) === ' ';
       return (boundary ? 70 : 54) * w;
     }
-    if (tok.length >= 3 && dice(hay, tok) >= 0.58) return 20 * w;
+    if (tok.length >= 3) {
+      var need = tok.length <= 4 ? 0.8 : (tok.length <= 6 ? 0.68 : 0.6);
+      if (dice(hay, tok) >= need) return 20 * w;
+    }
     return 0;
   }
 
@@ -226,6 +229,11 @@
         total += b;
       }
       if (ok) hits.push([total, i]);
+    }
+    if (hits.length) {
+      var solid = false;
+      for (var h = 0; h < hits.length; h++) { if (hits[h][0] >= 40) { solid = true; break; } }
+      if (solid) hits = hits.filter(function (x) { return x[0] >= 40; });
     }
     hits.sort(function (a, b) {
       if (b[0] !== a[0]) return b[0] - a[0];
@@ -302,7 +310,13 @@
       '<div class="sec-t">جرّب</div><div class="chips">' +
       chips.map(function (c) { return '<button class="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') +
       '</div>' +
-      '<div class="note" style="margin-top:20px">' +
+      '<div class="sec-t">إزاي تستخدمه</div>' +
+      '<div class="card pad"><ol class="how">' +
+      '<li>اكتب اسم الدواء أو المادة الفعالة، بالعربي أو الإنجليزي.</li>' +
+      '<li>افتح صفحة الدواء: السعر المرجعي، وأقرب البدائل بنفس الشكل والتركيز مرتبة بسعر الوحدة.</li>' +
+      '<li>ثبّت التطبيق على الشاشة الرئيسية، ويفتح بعد كده بدون إنترنت.</li>' +
+      '</ol></div>' +
+      '<div class="note">' +
       '<b>تنبيه:</b> الأسعار المرجعية الرسمية وقد تتغير، والبيانات للاستخدام المهني كمرجع فقط. ' +
       'لا تُستخدم كتوصية علاجية — القرار النهائي للطبيب أو الصيدلي.</div>';
     view.innerHTML = html;
