@@ -1,5 +1,6 @@
-/* Offline shell for دليل الدوا. Static assets only; no third-party requests. */
-var CACHE = 'dawa-v1';
+/* Offline shell for دليل الدوا. Static assets only; no third-party requests.
+   Bump CACHE when publishing new data or assets so returning visitors get the update. */
+var CACHE = 'dawa-v2';
 var ASSETS = [
   './',
   './index.html',
@@ -32,6 +33,27 @@ self.addEventListener('activate', function (e) {
 self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  var url = new URL(req.url).pathname;
+  var isShell = req.mode === 'navigate' || /\.(?:js|css|webmanifest)$/.test(url) || url.endsWith('/');
+
+  if (isShell) {
+    // network first so a new version lands, cache when offline
+    e.respondWith(
+      fetch(req).then(function (res) {
+        if (res && res.ok) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); });
+        }
+        return res;
+      }).catch(function () {
+        return caches.match(req, { ignoreSearch: true }).then(function (hit) {
+          return hit || (req.mode === 'navigate' ? caches.match('./index.html') : new Response('', { status: 504 }));
+        });
+      })
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;
@@ -41,9 +63,6 @@ self.addEventListener('fetch', function (e) {
           caches.open(CACHE).then(function (c) { c.put(req, copy); });
         }
         return res;
-      }).catch(function () {
-        if (req.mode === 'navigate') return caches.match('./index.html');
-        return new Response('', { status: 504 });
       });
     })
   );

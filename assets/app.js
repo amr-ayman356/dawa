@@ -77,6 +77,10 @@
     return (Math.round(n * 100) / 100) % 1 === 0 ? String(Math.round(n)) : n.toFixed(2);
   }
 
+  function hasUnitLine(r) {
+    return r[11] > 0 && (r[10] > 1 || r[12] === 'مل' || r[12] === 'جم');
+  }
+
   function perUnit(n) {
     if (!n) return '';
     return n < 1 ? n.toFixed(3) : n.toFixed(2);
@@ -272,7 +276,7 @@
     var sub = hasAr
       ? esc(r[0]) + (r[1] ? ' <span class="sp">' + esc(r[1]) + '</span>' : '')
       : esc(r[1] || '');
-    var unit = (r[11] && r[10] > 1) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '';
+    var unit = hasUnitLine(r) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '';
     return '<a class="row" href="#/d/' + i + '">' +
       '<div class="row-main">' +
       '<div class="nm">' + esc(arName(r)) + '</div>' +
@@ -419,7 +423,7 @@
         (isCur ? '<span class="badge here">الحالي</span>' : '') +
         '</div><div class="ab">' + esc(r[0]) + (r[1] ? ' · <span class="ltr">' + esc(r[1]) + '</span>' : '') + '</div></div>' +
         '<div class="ap"><b class="num">' + money(r[7]) + '</b>' +
-        ((r[11] && r[10] > 1) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '') +
+        (hasUnitLine(r) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '') +
         (diff ? '<small class="diff" dir="ltr">+' + diff + '%</small>' : '') +
         '</div></a>';
     }
@@ -474,7 +478,7 @@
       '<div><div class="pl-k">السعر المرجعي</div>' +
       '<div class="pl-v num">' + money(r[7]) + ' <i>ج.م</i></div>' +
       '<div class="pl-d">آخر تحديث للأسعار: يونيو 2026</div></div>' +
-      ((r[11] && r[10] > 1) ? '<div class="pl-side"><div class="u num">' + perUnit(r[11]) + ' ج.م</div><div class="uk">سعر ' + esc(r[12]) + '</div></div>' : '') +
+      (hasUnitLine(r) ? '<div class="pl-side"><div class="u num">' + perUnit(r[11]) + ' ج.م</div><div class="uk">سعر ' + esc(r[12]) + '</div></div>' : '') +
       '</div>' +
       '<div class="facts">' + facts.map(function (f) {
         return '<dl class="fact"><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></dl>';
