@@ -1,0 +1,549 @@
+/* دليل الدوا — client-side search over the Egyptian drug dataset. No network calls after load. */
+(function () {
+  'use strict';
+
+  var view = document.getElementById('view');
+  var qInput = document.getElementById('q');
+  var qClear = document.getElementById('qclear');
+
+  var S = {
+    ready: false,
+    error: false,
+    rows: [],
+    dict: { sci: [], mfr: [], cls: [], route: [] },
+    forms: {},
+    asOf: '',
+    src: '',
+    nEn: [], nAr: [], nSci: [], nBrand: [],
+    molGroups: new Map(),
+    sciNorm: [],       // [{i, n, count}] for ingredient suggestions
+    renderToken: 0
+  };
+
+  var MAX_ROWS = 80;
+  var GROUP_CAP = 12;
+
+  /* ---------- text helpers ---------- */
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function norm(s) {
+    if (!s) return '';
+    s = String(s).toLowerCase();
+    s = s.replace(/[\u064B-\u0652\u0670\u0640\u06D6-\u06ED]/g, '');
+    s = s.replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+      .replace(/\u0649/g, '\u064A')
+      .replace(/\u0626/g, '\u064A')
+      .replace(/\u0624/g, '\u0648')
+      .replace(/\u0629/g, '\u0647');
+    s = s.replace(/[^\p{L}\p{N}]+/gu, ' ');
+    return s.trim().replace(/\s+/g, ' ');
+  }
+
+  function qTokens(q) {
+    return norm(q).split(' ').filter(Boolean).map(function (t) {
+      return t.replace(/^\u0627\u0644(?=..+$)/, '');
+    });
+  }
+
+  function shortSci(s, cap) {
+    if (!s) return '';
+    cap = cap || 38;
+    var txt = s.replace(/\s*\+\s*/g, ' + ');
+    if (txt.length <= cap) return txt;
+    var cut = txt.slice(0, cap);
+    var sp = cut.lastIndexOf(' ');
+    if (sp > cap * 0.55) cut = cut.slice(0, sp);
+    return cut.replace(/[\s+]+$/, '') + '…';
+  }
+
+  function prettySci(s) {
+    if (!s) return '';
+    return s.split('+').map(function (p) {
+      p = p.replace(/\s+/g, ' ').trim();
+      p = p.replace(/\(/g, ' (').replace(/\s+/g, ' ').trim();
+      return p.toLowerCase().replace(/(^|[\s(\/])([a-z\u00e0-\u00ff])/g, function (m, a, b) {
+        return a + b.toUpperCase();
+      });
+    }).join(' + ');
+  }
+
+  function money(n) {
+    if (!n && n !== 0) return '—';
+    return (Math.round(n * 100) / 100) % 1 === 0 ? String(Math.round(n)) : n.toFixed(2);
+  }
+
+  function perUnit(n) {
+    if (!n) return '';
+    return n < 1 ? n.toFixed(3) : n.toFixed(2);
+  }
+
+  function row(i) { return S.rows[i]; }
+  function sciOf(r) { return S.dict.sci[r[3]] || ''; }
+  function mfrOf(r) { return S.dict.mfr[r[4]] || ''; }
+  function clsOf(r) { return S.dict.cls[r[5]] || ''; }
+  function routeOf(r) { return S.dict.route[r[6]] || ''; }
+  function formLabel(r) { return S.forms[r[8]] || S.forms.other; }
+  function prettyCls(s) {
+    if (!s) return '';
+    return s.split(/[.\/]/).map(function (p) { return p.trim(); }).filter(Boolean)
+      .map(function (w) {
+        if (w.length <= 5 && w === w.toUpperCase()) return w;
+        return w.toLowerCase().replace(/^([a-z])/, function (m) { return m.toUpperCase(); });
+      }).join(' ');
+  }
+  function arName(r) { return r[2] || r[0]; }
+
+  var ROUTE_AR = {
+    'ORAL.SOLID': 'فموي — صلب',
+    'ORAL.LIQUID': 'فموي — سائل',
+    'TOPICAL': 'استخدام خارجي',
+    'INJECTION': 'حقن',
+    'EYE': 'قطرة عين',
+    'EAR': 'قطرة أذن',
+    'RECTAL': 'شرجي',
+    'VAGINAL': 'مهبلي',
+    'SPRAY': 'بخاخ',
+    'MOUTH': 'فموي — غرغرة',
+    'SOAP': 'صابون',
+    'EFF': 'فموي — فوار',
+    'UNKNOWN': 'غير محدد'
+  };
+  function routeLabel(r) { return ROUTE_AR[routeOf(r)] || routeOf(r) || 'غير محدد'; }
+
+  /* ---------- loading ---------- */
+
+  function boot() {
+    view.innerHTML = '<div class="skel">جاري تحميل قاعدة البيانات…</div>';
+    fetch('data/drugs.json', { credentials: 'omit' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (d) {
+        S.rows = d.rows;
+        S.dict = d.dict;
+        S.forms = d.forms || {};
+        S.asOf = d.asOf || '';
+        S.src = d.src || '';
+        index();
+        S.ready = true;
+        route();
+      })
+      .catch(function (e) {
+        S.error = true;
+        view.innerHTML = '<div class="empty"><div class="e-t">تعذّر تحميل البيانات</div><div style="margin-top:6px">افتح الصفحة مرة أخرى مع اتصال بالإنترنت لتخزين البيانات على الجهاز.</div></div>';
+        console.error(e);
+      });
+  }
+
+  function index() {
+    var n = S.rows.length;
+    S.nEn = new Array(n);
+    S.nBrand = new Array(n);
+    S.nAr = new Array(n);
+    S.nSci = new Array(n);
+    var sciSeen = new Map();
+    for (var i = 0; i < n; i++) {
+      var r = S.rows[i];
+      S.nEn[i] = norm(r[0] + ' ' + (r[1] || ''));
+      S.nBrand[i] = norm(r[0]);
+      S.nAr[i] = norm(r[2] || '');
+      var sci = sciOf(r);
+      S.nSci[i] = norm(sci);
+      if (sci) {
+        var g = S.molGroups.get(r[3]);
+        if (!g) { g = []; S.molGroups.set(r[3], g); }
+        g.push(i);
+        if (!sciSeen.has(r[3])) sciSeen.set(r[3], S.nSci[i]);
+      }
+    }
+    S.sciNorm = [];
+    S.molGroups.forEach(function (list, idx) {
+      S.sciNorm.push({ i: idx, n: sciSeen.get(idx), count: list.length });
+    });
+  }
+
+  /* ---------- search ---------- */
+
+  function scoreField(hay, tok, w) {
+    if (!hay) return 0;
+    if (hay === tok) return 100 * w;
+    if (hay.indexOf(tok) === 0) return 82 * w;
+    var at = hay.indexOf(tok);
+    if (at > 0) {
+      var boundary = hay.charAt(at - 1) === ' ';
+      return (boundary ? 70 : 54) * w;
+    }
+    if (tok.length >= 3 && dice(hay, tok) >= 0.58) return 20 * w;
+    return 0;
+  }
+
+  function bigrams(s) {
+    var out = new Set();
+    for (var i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2));
+    return out;
+  }
+  var diceCache = new Map();
+  function dice(hay, tok) {
+    var words = hay.split(' ');
+    var best = 0;
+    for (var w = 0; w < words.length; w++) {
+      var word = words[w];
+      if (Math.abs(word.length - tok.length) > 4) continue;
+      var key = word + '|' + tok;
+      var v = diceCache.get(key);
+      if (v === undefined) {
+        var a = bigrams(word), b = bigrams(tok), shared = 0;
+        b.forEach(function (g) { if (a.has(g)) shared++; });
+        v = (a.size + b.size) ? (2 * shared) / (a.size + b.size) : 0;
+        diceCache.set(key, v);
+      }
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
+  function search(q) {
+    var toks = qTokens(q);
+    if (!toks.length) return { hits: [], mols: [] };
+    var hits = [];
+    for (var i = 0; i < S.rows.length; i++) {
+      var total = 0, ok = true;
+      for (var t = 0; t < toks.length; t++) {
+        var tok = toks[t];
+        var b = Math.max(
+          scoreField(S.nAr[i], tok, 1.0),
+          scoreField(S.nBrand[i], tok, 1.0),
+          scoreField(S.nEn[i], tok, 0.9),
+          scoreField(S.nSci[i], tok, 0.8)
+        );
+        if (b === 0) { ok = false; break; }
+        total += b;
+      }
+      if (ok) hits.push([total, i]);
+    }
+    hits.sort(function (a, b) {
+      if (b[0] !== a[0]) return b[0] - a[0];
+      var ra = S.rows[a[1]], rb = S.rows[b[1]];
+      var wa = S.nBrand[a[1]].split(' ').length, wb = S.nBrand[b[1]].split(' ').length;
+      if (wa !== wb) return wa - wb;
+      var cmp = S.nBrand[a[1]].localeCompare(S.nBrand[b[1]]);
+      if (cmp) return cmp;
+      return ra[7] - rb[7];
+    });
+
+    // ingredient matches: query equals / prefixes a molecule name
+    var qn = norm(q);
+    var mols = [];
+    if (qn.length >= 4) {
+      for (var m = 0; m < S.sciNorm.length; m++) {
+        var sn = S.sciNorm[m];
+        if (!sn.n) continue;
+        if (sn.n === qn || sn.n.indexOf(qn) === 0 || (' ' + sn.n).indexOf(' ' + qn) > 0) {
+          mols.push(sn);
+        }
+      }
+      mols.sort(function (a, b) { return b.count - a.count; });
+      mols = mols.slice(0, 2);
+    }
+    return { hits: hits, mols: mols };
+  }
+
+  /* ---------- shared partials ---------- */
+
+  function rowHtml(i, opts) {
+    var r = row(i);
+    opts = opts || {};
+    var sci = sciOf(r);
+    var hasAr = !!(r[2] || '').trim();
+    var sub = hasAr
+      ? esc(r[0]) + (r[1] ? ' <span class="sp">' + esc(r[1]) + '</span>' : '')
+      : esc(r[1] || '');
+    var unit = (r[11] && r[10] > 1) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '';
+    return '<a class="row" href="#/d/' + i + '">' +
+      '<div class="row-main">' +
+      '<div class="nm">' + esc(arName(r)) + '</div>' +
+      '<div class="sub">' + sub + '</div>' +
+      (opts.mol !== false && sci ? '<span class="mol ltr">' + esc(shortSci(prettySci(sci))) + '</span>' : '') +
+      '</div>' +
+      '<div class="px"><b class="num">' + money(r[7]) + ' <i>ج.م</i></b>' + unit + '</div>' +
+      '</a>';
+  }
+
+  function molCardHtml(m) {
+    var name = prettySci(S.dict.sci[m.i]);
+    return '<a class="mol-card" href="#/m/' + m.i + '">' +
+      '<div class="mc-l"><div class="mc-k">مادة فعالة</div>' +
+      '<div class="mc-n ltr">' + esc(name) + '</div>' +
+      '<div class="mc-c">' + m.count + ' دواء بنفس التركيب</div></div>' +
+      '<span class="mc-go"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></span>' +
+      '</a>';
+  }
+
+  /* ---------- views ---------- */
+
+  function renderHome() {
+    var n = S.rows.length.toLocaleString('en-US');
+    var chips = ['Panadol', 'Concor', 'Augmentin', 'فوسفورون', 'Insulin', 'فيتامين د'];
+    var html = '<div class="hero">' +
+      '<h1>دليل سريع لأدوية السوق المصري</h1>' +
+      '<p>ابحث بالاسم التجاري أو بالمادة الفعالة، وشوف البدائل بنفس التركيب مرتبة بالسعر.</p>' +
+      '</div>' +
+      '<div class="fact-strip">' +
+      '<div><span>أدوية</span><b class="num">' + n + '</b></div>' +
+      '<div><span>آخر تحديث للأسعار</span><b>يونيو 2026</b></div>' +
+      '<div><span>إعلانات</span><b>لا يوجد</b></div>' +
+      '</div>' +
+      '<div class="sec-t">جرّب</div><div class="chips">' +
+      chips.map(function (c) { return '<button class="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') +
+      '</div>' +
+      '<div class="note" style="margin-top:20px">' +
+      '<b>تنبيه:</b> الأسعار المرجعية الرسمية وقد تتغير، والبيانات للاستخدام المهني كمرجع فقط. ' +
+      'لا تُستخدم كتوصية علاجية — القرار النهائي للطبيب أو الصيدلي.</div>';
+    view.innerHTML = html;
+    view.querySelectorAll('.chip').forEach(function (b) {
+      b.addEventListener('click', function () {
+        qInput.value = b.getAttribute('data-q');
+        qInput.focus();
+        go('#/s/' + encodeURIComponent(qInput.value));
+      });
+    });
+    document.title = 'دليل الدوا — أسعار وبدائل الأدوية في مصر';
+  }
+
+  function renderSearch(q) {
+    var res = search(q);
+    var hits = res.hits;
+    var html = '';
+    if (res.mols.length) {
+      html += res.mols.map(molCardHtml).join('');
+    }
+    html += '<div class="res-head"><span class="c">' +
+      (hits.length ? hits.length.toLocaleString('en-US') + ' نتيجة' : 'لا توجد نتائج') +
+      '</span><span class="c">' + esc(q) + '</span></div>';
+
+    if (!hits.length) {
+      html += '<div class="card empty"><div class="e-t">مفيش دواء بالاسم ده</div>' +
+        '<div style="margin-top:6px">جرّب جزء من الاسم أو المادة الفعالة بالإنجليزي، مثل Paracetamol.</div></div>';
+    } else {
+      var shown = hits.slice(0, MAX_ROWS);
+      html += '<div class="list">' + shown.map(function (h) { return rowHtml(h[1]); }).join('') +
+        (hits.length > MAX_ROWS ? '<div class="more">بتعرض أول ' + MAX_ROWS + ' نتيجة من ' + hits.length + ' — كمّل الاسم لنتائج أدق</div>' : '') +
+        '</div>';
+    }
+    view.innerHTML = html;
+    document.title = q + ' — دليل الدوا';
+  }
+
+  function groupKey(r) { return (r[8] || 'other') + '|' + (r[9] || ''); }
+
+  function buildGroups(idxs, currentIdx) {
+    var map = new Map();
+    idxs.forEach(function (i) {
+      var k = groupKey(row(i));
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(i);
+    });
+    var groups = [];
+    map.forEach(function (list, k) {
+      var parts = k.split('|');
+      list.sort(function (a, b) {
+        if (currentIdx != null) {
+          if (a === currentIdx) return -1;
+          if (b === currentIdx) return 1;
+        }
+        var pa = row(a)[11] || row(a)[7], pb = row(b)[11] || row(b)[7];
+        return pa - pb;
+      });
+      groups.push({ form: parts[0], strength: parts[1], items: list });
+    });
+    groups.sort(function (a, b) {
+      var ca = currentIdx != null && a.items.indexOf(currentIdx) >= 0 ? 1 : 0;
+      var cb = currentIdx != null && b.items.indexOf(currentIdx) >= 0 ? 1 : 0;
+      if (ca !== cb) return cb - ca;
+      if (a.items.length !== b.items.length) return b.items.length - a.items.length;
+      return a.form.localeCompare(b.form);
+    });
+    return groups;
+  }
+
+  function altListHtml(g, currentIdx) {
+    var best = g.items.reduce(function (m, i) {
+      var pi = row(i)[11] || row(i)[7], pm = row(m)[11] || row(m)[7];
+      return pi < pm ? i : m;
+    }, g.items[0]);
+    var bestP = row(best)[11] || row(best)[7];
+    var shown = g.items.slice(0, GROUP_CAP);
+    var rest = g.items.slice(GROUP_CAP);
+    function item(i) {
+      var r = row(i);
+      var p = r[11] || r[7];
+      var isCur = i === currentIdx;
+      var isBest = i === best;
+      var diff = bestP > 0 && p > bestP ? Math.round((p / bestP - 1) * 100) : 0;
+      return '<a class="alt' + (isCur ? ' cur' : '') + '" href="#/d/' + i + '">' +
+        '<div><div class="an">' + esc(arName(r)) +
+        (isBest ? '<span class="badge">الأرخص</span>' : '') +
+        (isCur ? '<span class="badge here">الحالي</span>' : '') +
+        '</div><div class="ab">' + esc(r[0]) + (r[1] ? ' · <span class="ltr">' + esc(r[1]) + '</span>' : '') + '</div></div>' +
+        '<div class="ap"><b class="num">' + money(r[7]) + '</b>' +
+        '<small>' + ((r[11] && r[10] > 1) ? perUnit(r[11]) + ' / ' + esc(r[12]) : esc(formLabel(r))) + '</small>' +
+        (diff ? '<small class="diff" dir="ltr">+' + diff + '%</small>' : '') +
+        '</div></a>';
+    }
+    var html = '<div class="card list">' + shown.map(item).join('');
+    if (rest.length) {
+      html += '<details class="more-alt"><summary>عرض ' + rest.length + ' بديل تاني</summary>' + rest.map(item).join('') + '</details>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderMolecule(sciIdx) {
+    var list = S.molGroups.get(sciIdx) || [];
+    var name = prettySci(S.dict.sci[sciIdx] || '');
+    if (!list.length) { renderNotFound(); return; }
+    var prices = list.map(function (i) { return row(i)[7]; }).filter(Boolean);
+    var lo = Math.min.apply(null, prices), hi = Math.max.apply(null, prices);
+    var html = '<div class="dp-top"><h1 class="dp-name ltr">' + esc(name) + '</h1>' +
+      '<div class="dp-en">' + list.length + ' دواء مسجل بنفس المادة الفعالة · من ' + money(lo) + ' إلى ' + money(hi) + ' ج.م</div>' +
+      '<a class="back" href="#/"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg> بحث جديد</a></div>';
+    var groups = buildGroups(list, null);
+    groups.forEach(function (g) {
+      html += '<div class="grp"><div class="grp-h"><span class="gt">' + esc(S.forms[g.form] || S.forms.other) + '</span>' +
+        (g.strength ? '<span class="gs ltr">' + esc(g.strength) + '</span>' : '<span class="gs">تركيز غير محدد</span>') +
+        '<span class="gc">' + g.items.length + '</span></div>' + altListHtml(g, null) + '</div>';
+    });
+    html += '<div class="note">البدائل مرتبة بسعر الوحدة داخل نفس الشكل والتركيز. ' +
+      'الأسعار المرجعية الرسمية وقد تتغير — راجع السعر قبل البيع.</div>';
+    view.innerHTML = html;
+    document.title = name + ' — دليل الدوا';
+  }
+
+  function renderDrug(i) {
+    var r = row(i);
+    if (!r) { renderNotFound(); return; }
+    var sci = sciOf(r);
+    var facts = [];
+    if (sci) facts.push(['المادة الفعالة', '<span class="ltr">' + esc(prettySci(sci)) + '</span>']);
+    if (mfrOf(r)) facts.push(['الشركة', '<span class="ltr">' + esc(mfrOf(r)) + '</span>']);
+    if (formLabel(r)) facts.push(['الشكل', esc(formLabel(r)) + (r[9] ? ' · <span class="ltr">' + esc(r[9]) + '</span>' : '')]);
+    if (r[10]) facts.push(['العبوة', '<span class="num">' + r[10] + '</span> ' + esc(unitWord(r))]);
+    if (routeLabel(r)) facts.push(['طريقة الاستخدام', esc(routeLabel(r))]);
+    if (clsOf(r)) facts.push(['التصنيف', '<span class="ltr">' + esc(prettyCls(clsOf(r))) + '</span>']);
+
+    var html = '<div class="dp-top">' +
+      '<h1 class="dp-name">' + esc(arName(r)) + '</h1>' +
+      '<div class="dp-en ltr">' + esc(r[0]) + '</div>' +
+      (r[1] ? '<div class="dp-spec ltr">' + esc(r[1]) + '</div>' : '') +
+      '</div>' +
+      '<div class="price-card">' +
+      '<div><div class="pl-k">السعر المرجعي</div>' +
+      '<div class="pl-v num">' + money(r[7]) + ' <i>ج.م</i></div>' +
+      '<div class="pl-d">آخر تحديث للأسعار: يونيو 2026</div></div>' +
+      ((r[11] && r[10] > 1) ? '<div class="pl-side"><div class="u num">' + perUnit(r[11]) + ' ج.م</div><div class="uk">سعر ' + esc(r[12]) + '</div></div>' : '') +
+      '</div>' +
+      '<div class="facts">' + facts.map(function (f) {
+        return '<dl class="fact"><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></dl>';
+      }).join('') + '</div>';
+
+    if (sci && (S.molGroups.get(r[3]) || []).length > 1) {
+      var list = S.molGroups.get(r[3]);
+      var groups = buildGroups(list, i);
+      var total = list.length - 1;
+      html += '<div class="sec-t">البدائل بنفس المادة الفعالة · ' + total + ' دواء</div>';
+      groups.forEach(function (g) {
+        html += '<div class="grp" style="margin-top:10px"><div class="grp-h"><span class="gt">' +
+          esc(S.forms[g.form] || S.forms.other) + '</span>' +
+          (g.strength ? '<span class="gs ltr">' + esc(g.strength) + '</span>' : '<span class="gs">تركيز غير محدد</span>') +
+          '<span class="gc">' + g.items.length + '</span></div>' + altListHtml(g, i) + '</div>';
+      });
+      html += '<a class="back" href="#/m/' + r[3] + '"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg> كل الأدوية بهذه المادة</a>';
+    } else {
+      html += '<div class="note quiet" style="margin-top:14px">لا تتوفر بدائل مسجلة بنفس المادة الفعالة لهذا الدواء في القاعدة.</div>';
+    }
+
+    html += '<div class="note"><b>تنبيه:</b> هذه معلومات مرجعية فقط وليست توصية طبية. ' +
+      'السعر المرجعي الرسمي وقد يكون تغيّر — راجع السعر والبديل المناسب قبل الصرف.</div>';
+    view.innerHTML = html;
+    document.title = arName(r) + ' — دليل الدوا';
+    window.scrollTo(0, 0);
+  }
+
+  var UNIT_WORDS = { 'قرص': 'قرص', 'كبسولة': 'كبسولة', 'كيس': 'كيس', 'لبوسة': 'لبوسة', 'أمبول': 'أمبول', 'لاصقة': 'لاصقة', 'مل': 'مل', 'جم': 'جم' };
+  function unitWord(r) { return UNIT_WORDS[r[12]] || ''; }
+
+  function renderNotFound() {
+    view.innerHTML = '<div class="empty"><div class="e-t">الصفحة غير موجودة</div>' +
+      '<div style="margin-top:8px"><a href="#/" style="color:var(--accent)">ارجع للبحث</a></div></div>';
+  }
+
+  /* ---------- routing ---------- */
+
+  function go(hash) {
+    if (location.hash === hash) { route(); return; }
+    location.hash = hash;
+  }
+
+  function route() {
+    if (!S.ready) return;
+    var h = location.hash.replace(/^#/, '') || '/';
+    var parts = h.split('/').filter(function (x) { return x !== ''; });
+    if (parts[0] === 'd' && parts[1] != null) {
+      renderDrug(parseInt(parts[1], 10));
+    } else if (parts[0] === 'm' && parts[1] != null) {
+      renderMolecule(parseInt(parts[1], 10));
+    } else if (parts[0] === 's' && parts[1] != null) {
+      var q = decodeURIComponent(parts.slice(1).join('/'));
+      qInput.value = q;
+      renderSearch(q);
+    } else {
+      renderHome();
+    }
+  }
+
+  /* ---------- input ---------- */
+
+  var tId = null;
+  qInput.addEventListener('input', function () {
+    var v = qInput.value.trim();
+    qClear.hidden = !v;
+    clearTimeout(tId);
+    tId = setTimeout(function () {
+      if (!S.ready) return;
+      if (!v) { go('#/'); return; }
+      var hash = '#/s/' + encodeURIComponent(v);
+      history.replaceState(null, '', hash);
+      renderSearch(v);
+    }, 130);
+  });
+
+  qInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { qInput.blur(); }
+    if (e.key === 'Escape') { qInput.value = ''; qClear.hidden = true; go('#/'); }
+  });
+
+  qClear.addEventListener('click', function () {
+    qInput.value = '';
+    qClear.hidden = true;
+    go('#/');
+    qInput.focus();
+  });
+
+  window.addEventListener('hashchange', route);
+
+  /* ---------- service worker ---------- */
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+
+  boot();
+})();
