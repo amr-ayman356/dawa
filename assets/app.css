@@ -188,3 +188,5 @@ details.more-alt summary::-webkit-details-marker{display:none}
 .how li+li{margin-top:8px}
 .how li::before{content:counter(how);position:absolute;inset-inline-start:0;top:2px;width:18px;height:18px;border-radius:50%;
   background:var(--soft);color:var(--accent-ink);font-size:11px;font-weight:700;display:grid;place-items:center}
+
+.facts .fact:last-child:nth-child(odd){grid-column:1/-1;border-inline-start:0}
