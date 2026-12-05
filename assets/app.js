@@ -356,6 +356,17 @@
 
   function groupKey(r) { return (r[8] || 'other') + '|' + (r[9] || ''); }
 
+  function useUnitPrice(items) {
+    var withPpu = 0;
+    for (var i = 0; i < items.length; i++) { if (row(items[i])[11] > 0) withPpu++; }
+    return withPpu >= Math.max(2, Math.ceil(items.length * 0.7));
+  }
+
+  function priceKey(i, byUnit) {
+    var r = row(i);
+    return byUnit ? (r[11] || Infinity) : r[7];
+  }
+
   function buildGroups(idxs, currentIdx) {
     var map = new Map();
     idxs.forEach(function (i) {
@@ -366,15 +377,16 @@
     var groups = [];
     map.forEach(function (list, k) {
       var parts = k.split('|');
+      var byUnit = useUnitPrice(list);
       list.sort(function (a, b) {
         if (currentIdx != null) {
           if (a === currentIdx) return -1;
           if (b === currentIdx) return 1;
         }
-        var pa = row(a)[11] || row(a)[7], pb = row(b)[11] || row(b)[7];
-        return pa - pb;
+        var pa = priceKey(a, byUnit), pb = priceKey(b, byUnit);
+        return pa === pb ? 0 : (pa < pb ? -1 : 1);
       });
-      groups.push({ form: parts[0], strength: parts[1], items: list });
+      groups.push({ form: parts[0], strength: parts[1], items: list, byUnit: byUnit });
     });
     groups.sort(function (a, b) {
       var ca = currentIdx != null && a.items.indexOf(currentIdx) >= 0 ? 1 : 0;
@@ -387,26 +399,27 @@
   }
 
   function altListHtml(g, currentIdx) {
-    var best = g.items.reduce(function (m, i) {
-      var pi = row(i)[11] || row(i)[7], pm = row(m)[11] || row(m)[7];
-      return pi < pm ? i : m;
-    }, g.items[0]);
-    var bestP = row(best)[11] || row(best)[7];
+    var byUnit = g.byUnit != null ? g.byUnit : useUnitPrice(g.items);
+    var best = null, bestP = Infinity;
+    g.items.forEach(function (i) {
+      var p = priceKey(i, byUnit);
+      if (p < bestP) { bestP = p; best = i; }
+    });
     var shown = g.items.slice(0, GROUP_CAP);
     var rest = g.items.slice(GROUP_CAP);
     function item(i) {
       var r = row(i);
-      var p = r[11] || r[7];
+      var p = priceKey(i, byUnit);
       var isCur = i === currentIdx;
       var isBest = i === best;
-      var diff = bestP > 0 && p > bestP ? Math.round((p / bestP - 1) * 100) : 0;
+      var diff = (bestP > 0 && isFinite(p) && p > bestP) ? Math.round((p / bestP - 1) * 100) : 0;
       return '<a class="alt' + (isCur ? ' cur' : '') + '" href="#/d/' + i + '">' +
         '<div><div class="an">' + esc(arName(r)) +
         (isBest ? '<span class="badge">الأرخص</span>' : '') +
         (isCur ? '<span class="badge here">الحالي</span>' : '') +
         '</div><div class="ab">' + esc(r[0]) + (r[1] ? ' · <span class="ltr">' + esc(r[1]) + '</span>' : '') + '</div></div>' +
         '<div class="ap"><b class="num">' + money(r[7]) + '</b>' +
-        '<small>' + ((r[11] && r[10] > 1) ? perUnit(r[11]) + ' / ' + esc(r[12]) : esc(formLabel(r))) + '</small>' +
+        ((r[11] && r[10] > 1) ? '<small>' + perUnit(r[11]) + ' / ' + esc(r[12]) + '</small>' : '') +
         (diff ? '<small class="diff" dir="ltr">+' + diff + '%</small>' : '') +
         '</div></a>';
     }
@@ -433,7 +446,8 @@
         (g.strength ? '<span class="gs ltr">' + esc(g.strength) + '</span>' : '<span class="gs">تركيز غير محدد</span>') +
         '<span class="gc">' + g.items.length + '</span></div>' + altListHtml(g, null) + '</div>';
     });
-    html += '<div class="note">البدائل مرتبة بسعر الوحدة داخل نفس الشكل والتركيز. ' +
+    html += '<div class="note">كل مجموعة بنفس الشكل والتركيز، ومرتبة بسعر الوحدة (قرص/كبسولة/كيس/مل). ' +
+      'لو حجم العبوة مش واضح في اسم الصنف، بتترتب بسعر العبوة من غير نسبة فرق. ' +
       'الأسعار المرجعية الرسمية وقد تتغير — راجع السعر قبل البيع.</div>';
     view.innerHTML = html;
     document.title = name + ' — دليل الدوا';
