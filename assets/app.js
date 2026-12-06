@@ -149,6 +149,8 @@
 
   function index() {
     var n = S.rows.length;
+    S.mfrGroups = new Map();
+    S.mfrNames = new Map();
     S.nEn = new Array(n);
     S.nBrand = new Array(n);
     S.nAr = new Array(n);
@@ -163,6 +165,11 @@
       var sci = sciOf(r);
       S.nSci[i] = norm(sci);
       S.nMfr[i] = norm(mfrOf(r));
+      if (S.nMfr[i]) {
+        var mg = S.mfrGroups.get(S.nMfr[i]);
+        if (!mg) { mg = []; S.mfrGroups.set(S.nMfr[i], mg); S.mfrNames.set(S.nMfr[i], mfrOf(r)); }
+        mg.push(i);
+      }
       var fk = famKey(r);
       if (fk) {
         var fl = S.famGroups.get(fk);
@@ -423,6 +430,47 @@
       '<span class="sb-k">الترتيب</span>' + b('price', 'الأرخص أولاً') + b('alpha', 'أبجدي') + '</div>';
   }
 
+  /* image search query: brand + strength + form, so a syrup never returns tablets */
+  var FORM_EN = {
+    tablet: 'tablets', caplet: 'tablets', capsule: 'capsules', eff: 'effervescent tablets',
+    liquid: 'syrup', drops: 'drops', injection: 'injection', suppository: 'suppositories',
+    cream: 'cream', ointment: 'ointment', gel: 'gel', spray: 'spray', sachet: 'sachets',
+    solution: 'solution', lotion: 'lotion', shampoo: 'shampoo', soap: 'soap', patch: 'patch',
+    powder: 'powder', mouthwash: 'mouthwash', nebulizer: 'nebulizer solution', pessary: 'pessaries',
+    foam: 'foam', serum: 'serum', oil: 'oil', paste: 'paste', emulsion: 'emulsion'
+  };
+  var SPEC_FORM = [
+    [/SUSP/, 'suspension'], [/SYRUP|SYR\b/, 'syrup'], [/SOLUTION|SOLN/, 'solution'],
+    [/F\.C\.TABS?|FILM/, 'film-coated tablets'], [/TABS?\b/, 'tablets'], [/CAPS?\b/, 'capsules'],
+    [/SUPP/, 'suppositories'], [/INJ|VIAL|AMP/, 'injection'], [/CREAM/, 'cream'],
+    [/OINT/, 'ointment'], [/GEL/, 'gel'], [/SPRAY/, 'spray'], [/SACHET/, 'sachets'],
+    [/POWDER/, 'powder'], [/DROPS?\b/, 'drops'], [/EFF/, 'effervescent tablets']
+  ];
+  function formWordEn(r) {
+    var spec = (r[1] || '').toUpperCase();
+    for (var i = 0; i < SPEC_FORM.length; i++) {
+      if (SPEC_FORM[i][0].test(spec)) return SPEC_FORM[i][1];
+    }
+    return FORM_EN[r[8]] || '';
+  }
+  var FORM_IN_NAME = /TABLET|TABS?\b|CAPSULE|CAPS?\b|SYRUP|SUSP|SOLUTION|SOLN|INJ|CREAM|OINT|GEL|SPRAY|SACHET|POWDER|DROPS?\b|INHALER|SHAMPOO|WASH|SUPPOSITOR|LOTION|SOAP/;
+  function imgQuery(r) {
+    var base = r[0] || '';
+    var spec = r[1] || '';
+    if (spec) {
+      var k = base.toUpperCase().indexOf(spec.toUpperCase());
+      if (k > 0) base = base.slice(0, k).trim();
+    }
+    var parts = [base];
+    var flatBase = base.replace(/\s+/g, '').toUpperCase();
+    if (r[9] && flatBase.indexOf(r[9].replace(/\s+/g, '').toUpperCase()) < 0) parts.push(r[9]);
+    if (!FORM_IN_NAME.test(base.toUpperCase())) {
+      var fw = formWordEn(r);
+      if (fw) parts.push(fw);
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
   function molBtnHtml(r) {
     if (!r[3]) return '';
     var list = S.molGroups.get(r[3]) || [];
@@ -478,6 +526,21 @@
       });
     });
     document.title = 'دليل الدوا — أسعار وبدائل الأدوية في مصر';
+  }
+
+  function renderCompany(name) {
+    var nn = norm(name);
+    var list = S.mfrGroups.get(nn) || [];
+    if (!list.length) { renderNotFound(); return; }
+    var disp = S.mfrNames.get(nn) || name;
+    var shown = list;
+    var html = '<div class="res-head"><span class="c">' + list.length.toLocaleString('en-US') + ' دواء</span>' +
+      '<span class="c">شركة <span class="ltr">' + esc(disp) + '</span></span></div>' +
+      '<div class="list">' + shown.map(function (i) { return rowHtml(i); }).join('') + '</div>' +
+      '<div class="note quiet">كل الأدوية المسجلة باسم الشركة دي في القاعدة. الأسعار مرجعية رسمية وقد تتغير.</div>';
+    view.innerHTML = html;
+    document.title = 'أدوية شركة ' + disp + ' — دليل الدوا';
+    window.scrollTo(0, 0);
   }
 
   function renderSearch(q) {
@@ -619,7 +682,7 @@
     var sci = sciOf(r);
     var facts = [];
     if (sci) facts.push(['المادة الفعالة', '<a class="fact-link ltr" href="#/m/' + r[3] + '">' + esc(prettySci(sci)) + '</a>']);
-    if (mfrOf(r)) facts.push(['الشركة', '<a class="fact-link ltr" href="#/s/' + encodeURIComponent(mfrOf(r)) + '">' + esc(mfrOf(r)) + '</a>']);
+    if (mfrOf(r)) facts.push(['الشركة', '<a class="fact-link ltr" href="#/c/' + encodeURIComponent(mfrOf(r)) + '">' + esc(mfrOf(r)) + '</a>']);
     if (formLabel(r)) facts.push(['الشكل', esc(formLabel(r)) + (r[9] ? ' · <span class="ltr">' + esc(r[9]) + '</span>' : '')]);
     if (r[10]) facts.push(['العبوة', '<span class="num">' + r[10] + '</span> ' + esc(unitWord(r))]);
     if (routeLabel(r)) facts.push(['طريقة الاستخدام', esc(routeLabel(r))]);
@@ -629,7 +692,7 @@
       '<h1 class="dp-name">' + esc(arName(r)) + '</h1>' +
       '<div class="dp-en ltr">' + esc(r[0]) + '</div>' +
       (r[1] ? '<div class="dp-spec ltr">' + esc(r[1]) + '</div>' : '') +
-      '<a class="img-link" href="https://www.google.com/search?tbm=isch&amp;q=' + encodeURIComponent(r[0]) +
+      '<a class="img-link" href="https://www.google.com/search?tbm=isch&amp;q=' + encodeURIComponent(imgQuery(r)) +
       '" target="_blank" rel="noopener noreferrer"><span>صور الدواء</span><span class="il-src">على جوجل</span></a>' +
       '</div>' +
       '<div class="price-card">' +
@@ -700,6 +763,8 @@
       renderDrug(parseInt(parts[1], 10));
     } else if (parts[0] === 'm' && parts[1] != null) {
       renderMolecule(parseInt(parts[1], 10));
+    } else if (parts[0] === 'c' && parts[1] != null) {
+      renderCompany(decodeURIComponent(parts.slice(1).join('/')));
     } else if (parts[0] === 's' && parts[1] != null) {
       var q = decodeURIComponent(parts.slice(1).join('/'));
       qInput.value = q;
