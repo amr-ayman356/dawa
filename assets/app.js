@@ -16,6 +16,7 @@
     src: '',
     nEn: [], nAr: [], nSci: [], nBrand: [],
     molGroups: new Map(),
+    famGroups: new Map(),
     sort: 'price',
     sciNorm: [],       // [{i, n, count}] for ingredient suggestions
     renderToken: 0
@@ -152,6 +153,7 @@
     S.nBrand = new Array(n);
     S.nAr = new Array(n);
     S.nSci = new Array(n);
+    S.nMfr = new Array(n);
     var sciSeen = new Map();
     for (var i = 0; i < n; i++) {
       var r = S.rows[i];
@@ -160,6 +162,13 @@
       S.nAr[i] = norm(r[2] || '');
       var sci = sciOf(r);
       S.nSci[i] = norm(sci);
+      S.nMfr[i] = norm(mfrOf(r));
+      var fk = famKey(r);
+      if (fk) {
+        var fl = S.famGroups.get(fk);
+        if (!fl) { fl = []; S.famGroups.set(fk, fl); }
+        fl.push(i);
+      }
       if (sci) {
         var g = S.molGroups.get(r[3]);
         if (!g) { g = []; S.molGroups.set(r[3], g); }
@@ -171,6 +180,104 @@
     S.molGroups.forEach(function (list, idx) {
       S.sciNorm.push({ i: idx, n: sciSeen.get(idx), count: list.length });
     });
+  }
+
+  /* ---------- therapeutic families ---------- */
+
+  // Ordered: first match wins, so put the narrow families before the broad ones.
+  var FAMILIES = [
+    ['antibiotic', 'المضادات الحيوية', /PENICILLIN|CEPHALOSPORIN|CEF[A-Z]|MACROLIDE|QUINOLONE|TETRACYCLIN|AMINOGLYCOS|ANTIBIOTIC|SULFONAMIDE|NITROFURAN|GLYCOPEPTIDE|OXAZOLIDINONE|CARBAPENEM|FUSIDIC|CHLORAMPHENICOL|CLINDAMYCIN|METRONIDAZOLE|LINEZOLID/],
+    ['antifungal', 'مضادات الفطريات', /ANTIFUNGAL|ANTI-FUNGAL|TERBINAFINE|FLUCONAZOLE|CLOTRIMAZOLE|MICONAZOLE|KETOCONAZOLE|ITRACONAZOLE|NYSTATIN|GRISEOFULVIN/],
+    ['antiviral', 'مضادات الفيروسات', /ANTIVIRAL|ANTI-VIRAL|ACYCLOVIR|OSELTAMIVIR|INTERFERON|HEPATITIS/],
+    ['antiparasitic', 'مضادات الطفيليات', /ANTIPARASITIC|ANTHELMINTIC|ANTIMALARIAL|ANTIPROTOZOAL|SCABICIDE/],
+    ['antiepileptic', 'مضادات الصرع', /ANTI-EPILEPTIC|ANTIEPILEPTIC|ANTICONVULSANT/],
+    ['antidiabetic', 'أدوية السكر', /ANTIDIABETIC|ANTI-DIABETIC|INSULIN|HYPOGLYCEMIC|GLIPIZIDE|METFORMIN|GLIMEPIRIDE/],
+    ['lipid', 'أدوية الكوليسترول', /LIPID|STATIN|CHOLESTEROL|HYPERLIPIDEMIA/],
+    ['anticoagulant', 'مضادات التجلط', /ANTICOAGULANT|ANTIPLATELET|ANTI-PLATELET|THROMBOLYTIC|HEPARIN|WARFARIN/],
+    ['antihypertensive', 'أدوية الضغط', /ANTI-HYPERTENSIVE|ANTIHYPERTENSIVE|ACE INHIBITOR|BETA BLOCKER|BETA-BLOCKER|CALCIUM CHANNEL|DIURETIC|ANGIOTENSIN|ANTI-ANGINAL|ANTIANGINAL/],
+    ['cardiac', 'أدوية القلب', /CARDIAC|ANTI-ARRHYTHMIC|ANTIARRHYTHMIC|HEART FAILURE|DIGOXIN|INOTROPIC/],
+    ['respiratory', 'الجهاز التنفسي', /BRONCHODILATOR|ASTHMA|COPD|EXPECTORANT|COUGH|DECONGESTANT|MUCOLYTIC|ANTITUSSIVE|RESPIRATORY/],
+    ['git', 'الجهاز الهضمي', /ANTACID|PEPTIC ULCER|PROTON PUMP|ANTISPASMODIC|LAXATIVE|ANTIDIARRHEAL|ANTI-DIARRHEAL|ANTIEMETIC|ANTI-EMETIC|IRRITABLE BOWEL|LIVER|HEPATIC|COLON/],
+    ['antidepressant', 'مضادات الاكتئاب', /ANTIDEPRESSANT|ANTI-DEPRESSANT|SSRI|SEROTONIN/],
+    ['psych', 'أدوية نفسية وعصبية', /ANTIPSYCHOTIC|ANTI-PSYCHOTIC|ANXIOLYTIC|SEDATIVE|HYPNOTIC|ALZHEIMER|PARKINSON|NEUROPATHIC|NEUROLOGIC|MIGRAINE/],
+    ['thyroid', 'الغدة الدرقية', /THYROID|LEVOTHYROXINE|CARBIMAZOLE|PROPYLTHIOURACIL/],
+    ['hormone', 'هرمونات وستيرويدات', /CORTICOSTEROID|CORTISONE|PREDNISOLONE|ANDROGEN|TESTOSTERONE|ESTROGEN|PROGESTERONE|HORMONE|ANABOLIC/],
+    ['oncology', 'الأورام', /ANTINEOPLASTIC|ANTI-NEOPLASTIC|CHEMOTHERAPY|ONCOLOG|CYTOTOXIC/],
+    ['immuno', 'المناعة', /IMMUNOSUPPRESS|IMMUNOMODULAT|IMMUNOGLOBULIN|VACCINE/],
+    ['urology', 'المسالك البولية', /URINARY|UROLOG|PROSTATE|BLADDER|KIDNEY|RENAL/],
+    ['gyn', 'النساء والتوليد', /GYNECOLOG|VAGINAL|CONTRACEPT|UTERINE|MENSTRUAL/],
+    ['anemia', 'الدم والأنيميا', /ANEMIA|HAEMATINIC|HEMATINIC|FOLIC ACID|ERYTHROPOIETIN|BLOOD/],
+    ['anesthesia', 'التخدير', /ANESTHETIC|ANAESTHETIC|ANESTHESIA/],
+    ['musculoskeletal', 'عظام ومفاصل', /OSTEOPOROSIS|JOINT|MUSCLE RELAXANT|GOUT|RHEUMATOID|ARTHRITIS/],
+    ['eye', 'العيون', /EYE|OPHTHALMIC|CONJUNCTIV/],
+    ['ent', 'الأنف والأذن', /NASAL|OTIC|SINUS|RHINITIS/],
+    ['derma', 'الجلد', /SKIN|ACNE|TOPICAL|ECZEMA|PSORIASIS|DERMAT|SEBORRHEIC|WART|CALLUS/],
+    ['vitamin', 'فيتامينات ومكملات', /VITAMIN|MINERAL|SUPPLEMENT|IMMUNITY BOOSTER|ANTIOXIDANT|ANTI OXIDANT|MULTIVITAMIN|IRON|CALCIUM|ZINC/],
+    ['nsaid', 'مسكنات ومضادات التهاب', /NSAID|ANALGESIC|ANTIPYRETIC|ANTI-INFLAMMATORY|ANTI INFLAMMATORY|PARACETAMOL|DICLOFENAC|IBUPROFEN|NAPROXEN|KETOROLAC/],
+    ['antihistamine', 'مضادات الحساسية', /ANTI-HISTAMINE|ANTIHISTAMINE|ANTI HISTAMINE|ALLERGY|CETIRIZINE|LORATADINE|CHLORPHENAMINE/]
+  ];
+
+  var famCache = new Map();
+
+  function famKey(r) {
+    var c = clsOf(r);
+    if (!c) return '';
+    var k = r[5];
+    var hit = famCache.get(k);
+    if (hit !== undefined) return hit;
+    var up = c.toUpperCase();
+    var out = '';
+    for (var i = 0; i < FAMILIES.length; i++) {
+      if (FAMILIES[i][2].test(up)) { out = FAMILIES[i][0]; break; }
+    }
+    famCache.set(k, out);
+    return out;
+  }
+
+  function famAr(key) {
+    for (var i = 0; i < FAMILIES.length; i++) if (FAMILIES[i][0] === key) return FAMILIES[i][1];
+    return key;
+  }
+
+  function familyOf(r) {
+    var fk = famKey(r);
+    if (!fk) return null;
+    var all = S.famGroups.get(fk) || [];
+    var sameForm = [], anyForm = [];
+    for (var i = 0; i < all.length; i++) {
+      var x = row(all[i]);
+      if (r[3] && x[3] === r[3]) continue;
+      anyForm.push(all[i]);
+      if (x[8] === r[8]) sameForm.push(all[i]);
+    }
+    var narrow = sameForm.length >= 3;
+    var items = narrow ? sameForm : anyForm;
+    if (items.length < 3) return null;
+    var withU = 0;
+    for (var j = 0; j < items.length; j++) { if (row(items[j])[11] > 0) withU++; }
+    var byUnit = withU >= Math.max(2, Math.ceil(items.length * 0.7));
+    items.sort(function (a, b) {
+      var pa = priceKey(a, byUnit), pb = priceKey(b, byUnit);
+      return pa === pb ? 0 : (pa < pb ? -1 : 1);
+    });
+    var total = items.length;
+    if (items.length > 60) items = items.slice(0, 60);
+    return { key: fk, ar: famAr(fk), items: items, total: total, byUnit: byUnit, narrow: narrow };
+  }
+
+  function wildRe(tok) {
+    var esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*');
+    try { return new RegExp(esc); } catch (e) { return null; }
+  }
+
+  function wildHit(i, re) {
+    var f = [S.nBrand[i], S.nEn[i], S.nAr[i], S.nSci[i], S.nMfr[i]];
+    for (var k = 0; k < f.length; k++) {
+      var v = f[k];
+      if (!v) continue;
+      if (re.test(v)) return true;
+    }
+    return false;
   }
 
   /* ---------- search ---------- */
@@ -217,21 +324,41 @@
   }
 
   function search(q) {
-    var toks = qTokens(q);
-    if (!toks.length) return { hits: [], mols: [] };
+    var raw = String(q).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    var toks = [], wres = [];
+    for (var ri = 0; ri < raw.length; ri++) {
+      var rt = raw[ri];
+      if (rt.indexOf('*') >= 0) {
+        var rx = wildRe(rt);
+        toks.push(null);
+        if (rx) wres.push(rx);
+      } else {
+        var nt = norm(rt).replace(/^\u0627\u0644(?=..+$)/, '');
+        if (nt) toks.push(nt);
+      }
+    }
+    if (!toks.length && !wres.length) return { hits: [], mols: [] };
     var hits = [];
     for (var i = 0; i < S.rows.length; i++) {
       var total = 0, ok = true;
       for (var t = 0; t < toks.length; t++) {
         var tok = toks[t];
+        if (tok === null) continue;
         var b = Math.max(
           scoreField(S.nAr[i], tok, 1.0),
           scoreField(S.nBrand[i], tok, 1.0),
           scoreField(S.nEn[i], tok, 0.9),
-          scoreField(S.nSci[i], tok, 0.8)
+          scoreField(S.nSci[i], tok, 0.8),
+          scoreField(S.nMfr[i], tok, 0.75)
         );
         if (b === 0) { ok = false; break; }
         total += b;
+      }
+      if (ok && wres.length) {
+        for (var w = 0; w < wres.length; w++) {
+          if (!wildHit(i, wres[w])) { ok = false; break; }
+          total += 60;
+        }
       }
       if (ok) hits.push([total, i]);
     }
@@ -253,7 +380,7 @@
     // ingredient matches: query equals / prefixes a molecule name
     var qn = norm(q);
     var mols = [];
-    if (qn.length >= 4) {
+    if (qn.length >= 4 && q.indexOf('*') < 0) {
       for (var m = 0; m < S.sciNorm.length; m++) {
         var sn = S.sciNorm[m];
         if (!sn.n) continue;
@@ -336,7 +463,8 @@
       '<li>اكتب اسم الدواء أو المادة الفعالة، بالعربي أو الإنجليزي.</li>' +
       '<li>افتح صفحة الدواء: السعر المرجعي، وأقرب البدائل بنفس الشكل والتركيز مرتبة بسعر الوحدة.</li>' +
       '<li>ثبّت التطبيق على الشاشة الرئيسية، ويفتح بعد كده بدون إنترنت.</li>' +
-      '</ol></div>' +
+      '</ol><div class="hint-star">مش متأكد من الحروف؟ اكتب <b>*</b> بدل الناقص: ' +
+      '<span class="ltr">*gm*n*600</span> يطلع أوجمنتين 600.</div></div>' +
       '<div class="note">' +
       '<b>تنبيه:</b> الأسعار المرجعية الرسمية وقد تتغير، والبيانات للاستخدام المهني كمرجع فقط. ' +
       'لا تُستخدم كتوصية علاجية — القرار النهائي للطبيب أو الصيدلي.</div>';
@@ -344,6 +472,7 @@
     view.querySelectorAll('.chip').forEach(function (b) {
       b.addEventListener('click', function () {
         qInput.value = b.getAttribute('data-q');
+        syncDir(qInput.value);
         qInput.focus();
         go('#/s/' + encodeURIComponent(qInput.value));
       });
@@ -490,7 +619,7 @@
     var sci = sciOf(r);
     var facts = [];
     if (sci) facts.push(['المادة الفعالة', '<a class="fact-link ltr" href="#/m/' + r[3] + '">' + esc(prettySci(sci)) + '</a>']);
-    if (mfrOf(r)) facts.push(['الشركة', '<span class="ltr">' + esc(mfrOf(r)) + '</span>']);
+    if (mfrOf(r)) facts.push(['الشركة', '<a class="fact-link ltr" href="#/s/' + encodeURIComponent(mfrOf(r)) + '">' + esc(mfrOf(r)) + '</a>']);
     if (formLabel(r)) facts.push(['الشكل', esc(formLabel(r)) + (r[9] ? ' · <span class="ltr">' + esc(r[9]) + '</span>' : '')]);
     if (r[10]) facts.push(['العبوة', '<span class="num">' + r[10] + '</span> ' + esc(unitWord(r))]);
     if (routeLabel(r)) facts.push(['طريقة الاستخدام', esc(routeLabel(r))]);
@@ -500,6 +629,8 @@
       '<h1 class="dp-name">' + esc(arName(r)) + '</h1>' +
       '<div class="dp-en ltr">' + esc(r[0]) + '</div>' +
       (r[1] ? '<div class="dp-spec ltr">' + esc(r[1]) + '</div>' : '') +
+      '<a class="img-link" href="https://www.google.com/search?tbm=isch&amp;q=' + encodeURIComponent(r[0]) +
+      '" target="_blank" rel="noopener noreferrer"><span>صور الدواء</span><span class="il-src">على جوجل</span></a>' +
       '</div>' +
       '<div class="price-card">' +
       '<div><div class="pl-k">السعر المرجعي</div>' +
@@ -525,6 +656,15 @@
       });
     } else {
       html += '<div class="note quiet" style="margin-top:14px">لا تتوفر بدائل مسجلة بنفس المادة الفعالة لهذا الدواء في القاعدة.</div>';
+    }
+
+    var fam = familyOf(r);
+    if (fam) {
+      html += '<div class="sec-t">من نفس العائلة الدوائية · ' + esc(fam.ar) + ' · ' + fam.total + ' دواء</div>' +
+        altListHtml({ items: fam.items, byUnit: fam.byUnit }, null) +
+        '<div class="note quiet">أدوية بتستخدم في نفس الحالة' + (fam.narrow ? ' وبنفس الشكل' : '') + ' بس بتركيبات مختلفة — مش بدائل مباشرة. ' +
+        (fam.total > fam.items.length ? 'معروض أرخص ' + fam.items.length + ' من ' + fam.total + '. ' : '') +
+        'راجع الطبيب أو الصيدلي.</div>';
     }
 
     html += '<div class="note"><b>تنبيه:</b> هذه معلومات مرجعية فقط وليست توصية طبية. ' +
@@ -563,6 +703,7 @@
     } else if (parts[0] === 's' && parts[1] != null) {
       var q = decodeURIComponent(parts.slice(1).join('/'));
       qInput.value = q;
+      syncDir(q);
       renderSearch(q);
     } else {
       renderHome();
@@ -572,8 +713,14 @@
   /* ---------- input ---------- */
 
   var tId = null;
+
+  function syncDir(v) {
+    qInput.dir = v && !/[\u0600-\u06FF]/.test(v) ? 'ltr' : 'rtl';
+  }
+
   qInput.addEventListener('input', function () {
     var v = qInput.value.trim();
+    syncDir(v);
     qClear.hidden = !v;
     clearTimeout(tId);
     tId = setTimeout(function () {
