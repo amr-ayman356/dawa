@@ -58,6 +58,10 @@ PER_GRAM_FORMS = {'cream', 'ointment', 'gel', 'lotion', 'shampoo', 'soap', 'foam
 NUM_UNIT = re.compile(r'(\d+(?:[.,]\d+)?)\s*(MG|GM|G|MCG|UG|IU|%|ML|CC)(\s*/\s*(?:ML|CC|GM|G))?', re.I)
 PACK_X_RE = re.compile(r'(\d{1,4})\s*[X\u00d7]\s*\d+(?:\.\d+)?\s*(?:ML|CC|GM|G)\b', re.I)
 PIECES_RE = re.compile(r'(\d{1,4})\s*(PIECES|PCS\.?|TABLETS?)\b', re.I)
+COUNT_UNIT_RE = re.compile(
+    r'(\d{1,4})\s*(?:[A-Z]\.?\s*){0,3}'
+    r'(TABS?|TABLETS?|CAPS?|CAPSULES?|VIALS?|AMPS?|AMPOULES?|SACHETS?|SUPPOSITORIES|SUPP|PATCH(?:ES)?|SYRINGES?|PENS?|BOTTLES?|TUBES?|ODT|CAPLETS?)\b',
+    re.I)
 AR_JUNK = re.compile(r'[\u0600-\u06FF]')
 UNIT_WORDS = {'MG', 'GM', 'G', 'MCG', 'UG', 'IU', 'ML', 'CC', '%'}
 
@@ -147,8 +151,15 @@ def parse(name):
     # pack count
     pack = 0
     px = PACK_X_RE.search(name)
-    if px:
-        pack = int(px.group(1))
+    cu = None
+    for cu in COUNT_UNIT_RE.finditer(name):
+        pass
+    pxv = int(px.group(1)) if px else 0
+    cuv = int(cu.group(1)) if cu else 0
+    if cuv and 1 <= cuv <= 200 and (not pxv or cuv > pxv):
+        pack = cuv
+    elif pxv:
+        pack = pxv
     elif formpos is not None:
         window = name[max(0, formpos - 26):formpos]
         for m in reversed(list(re.finditer(r'\b(\d{1,4})\b', window))):
@@ -185,6 +196,8 @@ def parse(name):
         strength.append(f"{m['v']} {m['u']}{m['c']}")
         if len(strength) == 2:
             break
+    if form in COUNT_UNIT_AR and pack > 120:
+        pack = 1
     if not pack and form in COUNT_UNIT_AR:
         pack = 1
     return form, strength, pack, size

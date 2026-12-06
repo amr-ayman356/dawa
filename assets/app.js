@@ -16,6 +16,7 @@
     src: '',
     nEn: [], nAr: [], nSci: [], nBrand: [],
     molGroups: new Map(),
+    sort: 'price',
     sciNorm: [],       // [{i, n, count}] for ingredient suggestions
     renderToken: 0
   };
@@ -287,6 +288,22 @@
       '</a>';
   }
 
+  function sortBarHtml() {
+    function b(v, t) {
+      return '<button type="button" data-sort="' + v + '"' + (S.sort === v ? ' class="on"' : '') + '>' + t + '</button>';
+    }
+    return '<div class="sortbar" role="group" aria-label="ترتيب النتائج">' +
+      '<span class="sb-k">الترتيب</span>' + b('price', 'الأرخص أولاً') + b('alpha', 'أبجدي') + '</div>';
+  }
+
+  function molBtnHtml(r) {
+    if (!r[3]) return '';
+    var list = S.molGroups.get(r[3]) || [];
+    if (list.length < 2) return '';
+    return '<a class="mol-btn" href="#/m/' + r[3] + '">كل الأدوية بنفس المادة الفعالة' +
+      '<span class="mb-n num">' + list.length + '</span></a>';
+  }
+
   function molCardHtml(m) {
     var name = prettySci(S.dict.sci[m.i]);
     return '<a class="mol-card" href="#/m/' + m.i + '">' +
@@ -382,14 +399,20 @@
     map.forEach(function (list, k) {
       var parts = k.split('|');
       var byUnit = useUnitPrice(list);
-      list.sort(function (a, b) {
-        if (currentIdx != null) {
-          if (a === currentIdx) return -1;
-          if (b === currentIdx) return 1;
-        }
-        var pa = priceKey(a, byUnit), pb = priceKey(b, byUnit);
-        return pa === pb ? 0 : (pa < pb ? -1 : 1);
-      });
+      if (S.sort === 'alpha') {
+        list.sort(function (a, b) {
+          return arName(row(a)).localeCompare(arName(row(b)), 'ar');
+        });
+      } else {
+        list.sort(function (a, b) {
+          if (currentIdx != null) {
+            if (a === currentIdx) return -1;
+            if (b === currentIdx) return 1;
+          }
+          var pa = priceKey(a, byUnit), pb = priceKey(b, byUnit);
+          return pa === pb ? 0 : (pa < pb ? -1 : 1);
+        });
+      }
       groups.push({ form: parts[0], strength: parts[1], items: list, byUnit: byUnit });
     });
     groups.sort(function (a, b) {
@@ -444,13 +467,17 @@
     var html = '<div class="dp-top"><h1 class="dp-name ltr">' + esc(name) + '</h1>' +
       '<div class="dp-en">' + list.length + ' دواء مسجل بنفس المادة الفعالة · من ' + money(lo) + ' إلى ' + money(hi) + ' ج.م</div>' +
       '<a class="back" href="#/"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg> بحث جديد</a></div>';
+    html += sortBarHtml();
     var groups = buildGroups(list, null);
     groups.forEach(function (g) {
       html += '<div class="grp"><div class="grp-h"><span class="gt">' + esc(S.forms[g.form] || S.forms.other) + '</span>' +
         (g.strength ? '<span class="gs ltr">' + esc(g.strength) + '</span>' : '<span class="gs">تركيز غير محدد</span>') +
+        (g.byUnit && S.sort === 'price' ? '<span class="gu">بسعر الوحدة</span>' : '') +
         '<span class="gc">' + g.items.length + '</span></div>' + altListHtml(g, null) + '</div>';
     });
-    html += '<div class="note">كل مجموعة بنفس الشكل والتركيز، ومرتبة بسعر الوحدة (قرص/كبسولة/كيس/مل). ' +
+    html += '<div class="note">' + (S.sort === 'alpha'
+      ? 'كل مجموعة بنفس الشكل والتركيز، ومرتبة أبجدياً. '
+      : 'كل مجموعة بنفس الشكل والتركيز، ومرتبة بسعر الوحدة (قرص/كبسولة/كيس/مل). ') +
       'لو حجم العبوة مش واضح في اسم الصنف، بتترتب بسعر العبوة من غير نسبة فرق. ' +
       'الأسعار المرجعية الرسمية وقد تتغير — راجع السعر قبل البيع.</div>';
     view.innerHTML = html;
@@ -462,7 +489,7 @@
     if (!r) { renderNotFound(); return; }
     var sci = sciOf(r);
     var facts = [];
-    if (sci) facts.push(['المادة الفعالة', '<span class="ltr">' + esc(prettySci(sci)) + '</span>']);
+    if (sci) facts.push(['المادة الفعالة', '<a class="fact-link ltr" href="#/m/' + r[3] + '">' + esc(prettySci(sci)) + '</a>']);
     if (mfrOf(r)) facts.push(['الشركة', '<span class="ltr">' + esc(mfrOf(r)) + '</span>']);
     if (formLabel(r)) facts.push(['الشكل', esc(formLabel(r)) + (r[9] ? ' · <span class="ltr">' + esc(r[9]) + '</span>' : '')]);
     if (r[10]) facts.push(['العبوة', '<span class="num">' + r[10] + '</span> ' + esc(unitWord(r))]);
@@ -480,6 +507,7 @@
       '<div class="pl-d">آخر تحديث للأسعار: يونيو 2026</div></div>' +
       (hasUnitLine(r) ? '<div class="pl-side"><div class="u num">' + perUnit(r[11]) + ' ج.م</div><div class="uk">سعر ' + esc(r[12]) + '</div></div>' : '') +
       '</div>' +
+      molBtnHtml(r) +
       '<div class="facts">' + facts.map(function (f) {
         return '<dl class="fact"><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></dl>';
       }).join('') + '</div>';
@@ -488,14 +516,13 @@
       var list = S.molGroups.get(r[3]);
       var groups = buildGroups(list, i);
       var total = list.length - 1;
-      html += '<div class="sec-t">البدائل بنفس المادة الفعالة · ' + total + ' دواء</div>';
+      html += '<div class="sec-t">البدائل بنفس المادة الفعالة · ' + total + ' دواء</div>' + sortBarHtml();
       groups.forEach(function (g) {
         html += '<div class="grp" style="margin-top:10px"><div class="grp-h"><span class="gt">' +
           esc(S.forms[g.form] || S.forms.other) + '</span>' +
           (g.strength ? '<span class="gs ltr">' + esc(g.strength) + '</span>' : '<span class="gs">تركيز غير محدد</span>') +
           '<span class="gc">' + g.items.length + '</span></div>' + altListHtml(g, i) + '</div>';
       });
-      html += '<a class="back" href="#/m/' + r[3] + '"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg> كل الأدوية بهذه المادة</a>';
     } else {
       html += '<div class="note quiet" style="margin-top:14px">لا تتوفر بدائل مسجلة بنفس المادة الفعالة لهذا الدواء في القاعدة.</div>';
     }
@@ -525,6 +552,9 @@
   function route() {
     if (!S.ready) return;
     var h = location.hash.replace(/^#/, '') || '/';
+    var sm = h.match(/[?&]sort=(alpha|price)/);
+    if (sm) S.sort = sm[1];
+    h = h.split('?')[0];
     var parts = h.split('/').filter(function (x) { return x !== ''; });
     if (parts[0] === 'd' && parts[1] != null) {
       renderDrug(parseInt(parts[1], 10));
@@ -565,6 +595,19 @@
     qClear.hidden = true;
     go('#/');
     qInput.focus();
+  });
+
+  view.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-sort]') : null;
+    if (!b) return;
+    var v = b.getAttribute('data-sort');
+    if (v === S.sort) return;
+    S.sort = v;
+    var y = window.scrollY;
+    var base = (location.hash.split('?')[0]) || '#/';
+    history.replaceState(null, '', base + '?sort=' + v);
+    route();
+    window.scrollTo(0, y);
   });
 
   window.addEventListener('hashchange', route);
