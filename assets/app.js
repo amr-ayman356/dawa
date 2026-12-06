@@ -104,6 +104,18 @@
   }
   function arName(r) { return r[2] || r[0]; }
 
+  var EDA_URL = 'https://eservices.edaegypt.gov.eg/EDASearch/SearchRegDrugs.aspx';
+  var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  function priceAsOfLabel() {
+    var m = /^(\d{4})-(\d{2})/.exec(S.asOf || '');
+    if (!m) return S.asOf || '';
+    var mi = parseInt(m[2], 10) - 1;
+    return AR_MONTHS[mi] ? AR_MONTHS[mi] + ' ' + m[1] : S.asOf;
+  }
+  function edaLink(txt) {
+    return '<a class="eda-link" href="' + EDA_URL + '" target="_blank" rel="noopener noreferrer">' + txt + '</a>';
+  }
+
   var ROUTE_AR = {
     'ORAL.SOLID': 'فموي — صلب',
     'ORAL.LIQUID': 'فموي — سائل',
@@ -138,6 +150,8 @@
         S.src = d.src || '';
         index();
         S.ready = true;
+        var ft = document.getElementById('ft-asof');
+        if (ft) ft.textContent = priceAsOfLabel();
         route();
       })
       .catch(function (e) {
@@ -500,7 +514,7 @@
       '</div>' +
       '<div class="fact-strip">' +
       '<div><span>أدوية</span><b class="num">' + n + '</b></div>' +
-      '<div><span>آخر تحديث للأسعار</span><b>يونيو 2026</b></div>' +
+      '<div><span>آخر تحديث للأسعار</span><b>' + esc(priceAsOfLabel()) + '</b></div>' +
       '<div><span>إعلانات</span><b>لا يوجد</b></div>' +
       '</div>' +
       '<div class="sec-t">جرّب</div><div class="chips">' +
@@ -698,7 +712,7 @@
       '<div class="price-card">' +
       '<div><div class="pl-k">السعر المرجعي</div>' +
       '<div class="pl-v num">' + money(r[7]) + ' <i>ج.م</i></div>' +
-      '<div class="pl-d">آخر تحديث للأسعار: يونيو 2026</div></div>' +
+      '<div class="pl-d">آخر تحديث للأسعار: ' + esc(priceAsOfLabel()) + '</div></div>' +
       (hasUnitLine(r) ? '<div class="pl-side"><div class="u num">' + perUnit(r[11]) + ' ج.م</div><div class="uk">سعر ' + esc(r[12]) + '</div></div>' : '') +
       '</div>' +
       molBtnHtml(r) +
@@ -731,7 +745,9 @@
     }
 
     html += '<div class="note"><b>تنبيه:</b> هذه معلومات مرجعية فقط وليست توصية طبية. ' +
-      'السعر المرجعي الرسمي وقد يكون تغيّر — راجع السعر والبديل المناسب قبل الصرف.</div>';
+      'السعر المرجعي من بيانات ' + esc(priceAsOfLabel()) + ' وقد يكون تغيّر. ' +
+      'السعر الرسمي تحدده هيئة الدواء المصرية، والمرجع النهائي هو السعر المطبوع على العلبة. ' +
+      edaLink('تحقق من الصنف في موقع هيئة الدواء') + '</div>';
     view.innerHTML = html;
     document.title = arName(r) + ' — دليل الدوا';
     window.scrollTo(0, 0);
