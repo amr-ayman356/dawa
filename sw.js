@@ -1,10 +1,16 @@
 /* Offline shell for دليل الدوا. Static assets only; no third-party requests.
    Bump CACHE when publishing new data or assets so returning visitors get the update. */
-var CACHE = 'dawa-v7';
+var CACHE = 'dawa-v8';
 var ASSETS = [
   './',
   './index.html',
   './assets/app.css',
+  './assets/fonts/Almarai-400-arabic.woff2',
+  './assets/fonts/Almarai-400-latin.woff2',
+  './assets/fonts/Almarai-700-arabic.woff2',
+  './assets/fonts/Almarai-700-latin.woff2',
+  './assets/fonts/Almarai-800-arabic.woff2',
+  './assets/fonts/Almarai-800-latin.woff2',
   './assets/app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
