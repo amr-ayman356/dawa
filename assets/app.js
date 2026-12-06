@@ -16,6 +16,10 @@
     src: '',
     nEn: [], nAr: [], nSci: [], nBrand: [],
     molGroups: new Map(),
+    filt: { mols: [], pmin: null, pmax: null },
+    filtQ: null,
+    filtOpen: null,
+    pHits: [],
     famGroups: new Map(),
     sort: 'price',
     sciNorm: [],       // [{i, n, count}] for ingredient suggestions
@@ -111,6 +115,12 @@
     if (!m) return S.asOf || '';
     var mi = parseInt(m[2], 10) - 1;
     return AR_MONTHS[mi] ? AR_MONTHS[mi] + ' ' + m[1] : S.asOf;
+  }
+  function warnHtml() {
+    return '<div class="note"><b>تنبيه:</b> هذه معلومات مرجعية فقط وليست توصية طبية. ' +
+      'السعر المرجعي من بيانات ' + esc(priceAsOfLabel()) + ' وقد يكون تغيّر. ' +
+      'السعر الرسمي تحدده هيئة الدواء المصرية، والمرجع النهائي هو السعر المطبوع على العلبة. ' +
+      edaLink('تحقق من الصنف في موقع هيئة الدواء') + '</div>';
   }
   function edaLink(txt) {
     return '<a class="eda-link" href="' + EDA_URL + '" target="_blank" rel="noopener noreferrer">' + txt + '</a>';
@@ -531,14 +541,6 @@
       '<b>تنبيه:</b> الأسعار المرجعية الرسمية وقد تتغير، والبيانات للاستخدام المهني كمرجع فقط. ' +
       'لا تُستخدم كتوصية علاجية — القرار النهائي للطبيب أو الصيدلي.</div>';
     view.innerHTML = html;
-    view.querySelectorAll('.chip').forEach(function (b) {
-      b.addEventListener('click', function () {
-        qInput.value = b.getAttribute('data-q');
-        syncDir(qInput.value);
-        qInput.focus();
-        go('#/s/' + encodeURIComponent(qInput.value));
-      });
-    });
     document.title = 'دليل الدوا — أسعار وبدائل الأدوية في مصر';
   }
 
@@ -557,28 +559,218 @@
     window.scrollTo(0, 0);
   }
 
+  function fmtRange() {
+    var f = S.filt;
+    if (f.pmin == null && f.pmax == null) return '';
+    return (f.pmin == null ? '0' : f.pmin) + '–' + (f.pmax == null ? '…' : f.pmax);
+  }
+
+  function filtActive() {
+    var f = S.filt;
+    return !!(f && (f.mols.length || f.pmin != null || f.pmax != null));
+  }
+
+  function molOptions(hits) {
+    var map = new Map();
+    for (var i = 0; i < hits.length; i++) {
+      var r = S.rows[hits[i][1]];
+      var key = String(r[3] || '');
+      var o = map.get(key);
+      if (!o) { o = { key: key, n: 0 }; map.set(key, o); }
+      o.n++;
+    }
+    var out = [];
+    map.forEach(function (o) {
+      o.name = o.key ? prettySci(S.dict.sci[o.key]) : 'بدون مادة فعالة مسجلة';
+      out.push(o);
+    });
+    out.sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name); });
+    return out;
+  }
+
+  function priceBounds(hits) {
+    var arr = [];
+    for (var i = 0; i < hits.length; i++) {
+      var p = S.rows[hits[i][1]][7];
+      if (p > 0) arr.push(p);
+    }
+    if (!arr.length) return { lo: 0, hi: 0, max: 0 };
+    arr.sort(function (a, b) { return a - b; });
+    var max = Math.ceil(arr[arr.length - 1]);
+    var hi = Math.ceil(arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))]);
+    if (hi <= 0) hi = max;
+    return { lo: Math.floor(arr[0]), hi: hi, max: max };
+  }
+
+  function priceCount(lo, hi) {
+    var f = S.filt, arr = S.pHits || [], n = 0;
+    var bd = S.pBd || { lo: 0, hi: 0 };
+    var useLo = lo <= bd.lo ? 0 : lo;
+    var useHi = hi >= bd.hi ? Infinity : hi;
+    for (var i = 0; i < arr.length; i++) {
+      var r = S.rows[arr[i][1]];
+      if (f.mols.length && f.mols.indexOf(String(r[3] || '')) < 0) continue;
+      var p = r[7];
+      if (p < useLo || p > useHi) continue;
+      n++;
+    }
+    return n;
+  }
+
+  function molPanelHtml() {
+    var opts = molOptions(S.pHits);
+    var f = S.filt;
+    var rows = opts.slice(0, 600).map(function (o) {
+      var on = f.mols.indexOf(o.key) >= 0;
+      return '<label class="frow" data-name="' + esc(norm(o.name)) + '">' +
+        '<input type="checkbox" data-mol="' + esc(o.key) + '"' + (on ? ' checked' : '') + '>' +
+        '<span class="fn">' + esc(o.name) + '</span><span class="fcount num">' + o.n + '</span></label>';
+    }).join('');
+    return '<div class="fpanel">' +
+      '<input class="fin" id="fmol" type="search" placeholder="دوّر في المواد الفعالة" autocomplete="off" value="' + esc(S.filtMq || '') + '">' +
+      '<div class="flist" id="flist">' + rows + '</div>' +
+      (opts.length > 600 ? '<div class="fnote">معروض أكتر 600 مادة — ضيّق البحث فوق.</div>' : '') +
+      '</div>';
+  }
+
+  function pricePanelHtml() {
+    var b = S.pBd || priceBounds(S.pHits);
+    var f = S.filt;
+    if (b.hi <= b.lo) return '<div class="fpanel"><div class="fnote">كل النتايج في نفس السعر تقريباً.</div></div>';
+    var lo = f.pmin == null ? b.lo : Math.min(Math.max(f.pmin, b.lo), b.hi);
+    var hi = f.pmax == null ? b.hi : Math.min(Math.max(f.pmax, b.lo), b.hi);
+    var hiTxt = (hi >= b.hi && b.max > b.hi) ? 'الكل' : hi;
+    var step = (b.hi - b.lo) > 400 ? 5 : 1;
+    return '<div class="fpanel">' +
+      '<div class="prow"><span class="pl">أقل سعر</span>' +
+      '<input class="prange" type="range" id="pmin" min="' + b.lo + '" max="' + b.hi + '" step="' + step + '" value="' + lo + '">' +
+      '<b class="num" id="pminv">' + lo + '</b></div>' +
+      '<div class="prow"><span class="pl">أعلى سعر</span>' +
+      '<input class="prange" type="range" id="pmax" min="' + b.lo + '" max="' + b.hi + '" step="' + step + '" value="' + hi + '">' +
+      '<b class="num" id="pmaxv">' + hiTxt + '</b></div>' +
+      '<button class="pbtn" data-apply-price="1">عرض <b class="num" id="pcount">' + priceCount(lo, hi) + '</b> نتيجة</button>' +
+      '</div>';
+  }
+
+  function brandChips(all) {
+    if (all.length < 2) return '';
+    var counts = new Map();
+    var top = all.slice(0, 25);
+    for (var i = 0; i < top.length; i++) {
+      var k = S.rows[top[i][1]][3];
+      if (!k) continue;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    var best = 0, bestN = 0;
+    counts.forEach(function (n, k) { if (n > bestN) { best = k; bestN = n; } });
+    if (!best) return '';
+    var group = S.molGroups.get(best) || [];
+    if (group.length < 3) return '';
+    var have = new Set();
+    for (var j = 0; j < top.length; j++) have.add(norm(S.rows[top[j][1]][2] || S.rows[top[j][1]][0]));
+    var seen = new Set(), out = [];
+    for (var g = 0; g < group.length && out.length < 10; g++) {
+      var r = S.rows[group[g]];
+      var nm = r[2] || r[0];
+      if (!nm || nm.length > 20 || /[0-9]/.test(nm)) continue;
+      var nn = norm(nm);
+      if (have.has(nn) || seen.has(nn)) continue;
+      seen.add(nn);
+      out.push(nm);
+    }
+    if (out.length < 2) return '';
+    return '<div class="sec-t">أسماء تانية بنفس المادة الفعالة</div><div class="chips">' +
+      out.map(function (c) { return '<button class="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') +
+      '</div>';
+  }
+
   function renderSearch(q) {
     var res = search(q);
-    var hits = res.hits;
-    var html = '';
-    if (res.mols.length) {
-      html += res.mols.map(molCardHtml).join('');
+    if (S.filtQ !== q) {
+      S.filtQ = q;
+      S.filt = { mols: [], pmin: null, pmax: null };
+      S.filtOpen = null;
+      S.filtMq = '';
     }
-    html += '<div class="res-head"><span class="c">' +
-      (hits.length ? hits.length.toLocaleString('en-US') + ' نتيجة' : 'لا توجد نتائج') +
-      '</span><span class="c">' + esc(q) + '</span></div>';
-
-    if (!hits.length) {
-      html += '<div class="card empty"><div class="e-t">مفيش دواء بالاسم ده</div>' +
-        '<div style="margin-top:6px">جرّب جزء من الاسم أو المادة الفعالة بالإنجليزي، مثل Paracetamol.</div></div>';
+    var all = res.hits;
+    S.pHits = all;
+    S.pBd = priceBounds(all);
+    var f = S.filt;
+    var filtered = all.filter(function (h) {
+      var r = S.rows[h[1]];
+      if (f.mols.length && f.mols.indexOf(String(r[3] || '')) < 0) return false;
+      if (f.pmin != null && r[7] < f.pmin) return false;
+      if (f.pmax != null && r[7] > f.pmax) return false;
+      return true;
+    });
+    var html = '';
+    if (res.mols.length) html += res.mols.map(molCardHtml).join('');
+    if (all.length > 1) {
+      html += '<div class="fbar">' +
+        '<button class="fbtn' + (f.mols.length ? ' on' : '') + (S.filtOpen === 'mol' ? ' open' : '') + '" data-f="mol">المادة الفعالة' +
+        (f.mols.length ? '<b>' + f.mols.length + '</b>' : '') + '</button>' +
+        '<button class="fbtn' + ((f.pmin != null || f.pmax != null) ? ' on' : '') + (S.filtOpen === 'price' ? ' open' : '') + '" data-f="price">السعر' +
+        ((f.pmin != null || f.pmax != null) ? '<b class="num">' + fmtRange() + '</b>' : '') + '</button>' +
+        (filtActive() ? '<button class="fclear" data-fclear="1">مسح الفلتر</button>' : '') +
+        '</div>';
+      if (S.filtOpen === 'mol') html += molPanelHtml();
+      if (S.filtOpen === 'price') html += pricePanelHtml();
+    }
+    var cnt = filtered.length;
+    var head = cnt.toLocaleString('en-US') + ' نتيجة' +
+      (filtActive() ? ' من ' + all.length.toLocaleString('en-US') : '');
+    html += '<div class="res-head"><span class="c">' + (cnt ? head : 'لا توجد نتائج') + '</span><span class="c">' + esc(q) + '</span></div>';
+    if (!cnt) {
+      html += filtActive()
+        ? '<div class="card empty"><div class="e-t">مفيش نتائج بالفلتر ده</div><div style="margin-top:6px">وسّع السعر أو شيل فلتر المادة الفعالة.</div></div>'
+        : '<div class="card empty"><div class="e-t">مفيش دواء بالاسم ده</div><div style="margin-top:6px">جرّب جزء من الاسم أو المادة الفعالة بالإنجليزي، مثل Paracetamol.</div></div>';
     } else {
-      var shown = hits.slice(0, MAX_ROWS);
+      html += brandChips(all);
+      var shown = filtered.slice(0, MAX_ROWS);
       html += '<div class="list">' + shown.map(function (h) { return rowHtml(h[1]); }).join('') +
-        (hits.length > MAX_ROWS ? '<div class="more">بتعرض أول ' + MAX_ROWS + ' نتيجة من ' + hits.length + ' — كمّل الاسم لنتائج أدق</div>' : '') +
+        (cnt > MAX_ROWS ? '<div class="more">بتعرض أول ' + MAX_ROWS + ' نتيجة من ' + cnt + ' — كمّل الاسم أو ضيّق بالفلتر</div>' : '') +
         '</div>';
     }
     view.innerHTML = html;
+    if (S.filtOpen === 'mol' && S.filtMq) filterMolList(S.filtMq);
     document.title = q + ' — دليل الدوا';
+  }
+
+  function filterMolList(v) {
+    S.filtMq = v || '';
+    var list = document.getElementById('flist');
+    if (!list) return;
+    var nv = norm(S.filtMq);
+    var rows = list.querySelectorAll('.frow');
+    for (var i = 0; i < rows.length; i++) {
+      var nm = rows[i].getAttribute('data-name') || '';
+      rows[i].hidden = !!(nv && nm.indexOf(nv) < 0);
+    }
+  }
+
+  function syncPrice() {
+    var a = document.getElementById('pmin'), b = document.getElementById('pmax');
+    if (!a || !b) return;
+    var lo = +a.value, hi = +b.value;
+    if (lo > hi) {
+      if (document.activeElement === a) { a.value = hi; lo = hi; } else { b.value = lo; hi = lo; }
+    }
+    var bd = S.pBd || { lo: 0, hi: 0, max: 0 };
+    var la = document.getElementById('pminv'), lb = document.getElementById('pmaxv'), lc = document.getElementById('pcount');
+    if (la) la.textContent = lo;
+    if (lb) lb.textContent = (hi >= bd.hi && bd.max > bd.hi) ? 'الكل' : hi;
+    if (lc) lc.textContent = priceCount(lo, hi);
+  }
+
+  function applyPrice() {
+    var a = document.getElementById('pmin'), b = document.getElementById('pmax');
+    if (!a || !b) return;
+    var lo = +a.value, hi = +b.value;
+    var bd = S.pBd || priceBounds(S.pHits);
+    S.filt.pmin = lo <= bd.lo ? null : lo;
+    S.filt.pmax = hi >= bd.hi ? null : hi;
+    S.filtOpen = null;
+    renderSearch(S.filtQ);
   }
 
   function groupKey(r) { return (r[8] || 'other') + '|' + (r[9] || ''); }
@@ -718,7 +910,8 @@
       molBtnHtml(r) +
       '<div class="facts">' + facts.map(function (f) {
         return '<dl class="fact"><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></dl>';
-      }).join('') + '</div>';
+      }).join('') + '</div>' +
+      warnHtml();
 
     if (sci && (S.molGroups.get(r[3]) || []).length > 1) {
       var list = S.molGroups.get(r[3]);
@@ -744,10 +937,6 @@
         'راجع الطبيب أو الصيدلي.</div>';
     }
 
-    html += '<div class="note"><b>تنبيه:</b> هذه معلومات مرجعية فقط وليست توصية طبية. ' +
-      'السعر المرجعي من بيانات ' + esc(priceAsOfLabel()) + ' وقد يكون تغيّر. ' +
-      'السعر الرسمي تحدده هيئة الدواء المصرية، والمرجع النهائي هو السعر المطبوع على العلبة. ' +
-      edaLink('تحقق من الصنف في موقع هيئة الدواء') + '</div>';
     view.innerHTML = html;
     document.title = arName(r) + ' — دليل الدوا';
     window.scrollTo(0, 0);
@@ -836,6 +1025,51 @@
     history.replaceState(null, '', base + '?sort=' + v);
     route();
     window.scrollTo(0, y);
+  });
+
+  view.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var chip = t.closest('[data-q]');
+    if (chip) {
+      var v = chip.getAttribute('data-q');
+      qInput.value = v;
+      syncDir(v);
+      qInput.focus();
+      go('#/s/' + encodeURIComponent(v));
+      return;
+    }
+    var fb = t.closest('[data-f]');
+    if (fb) {
+      var k = fb.getAttribute('data-f');
+      S.filtOpen = S.filtOpen === k ? null : k;
+      renderSearch(S.filtQ);
+      return;
+    }
+    if (t.closest('[data-fclear]')) {
+      S.filt = { mols: [], pmin: null, pmax: null };
+      S.filtOpen = null;
+      renderSearch(S.filtQ);
+      return;
+    }
+    if (t.closest('[data-apply-price]')) { applyPrice(); return; }
+  });
+
+  view.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.id) return;
+    if (t.id === 'fmol') { filterMolList(t.value); return; }
+    if (t.id === 'pmin' || t.id === 'pmax') { syncPrice(); return; }
+  });
+
+  view.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-mol')) return;
+    var k = t.getAttribute('data-mol');
+    var i = S.filt.mols.indexOf(k);
+    if (t.checked && i < 0) S.filt.mols.push(k);
+    if (!t.checked && i >= 0) S.filt.mols.splice(i, 1);
+    renderSearch(S.filtQ);
   });
 
   window.addEventListener('hashchange', route);
