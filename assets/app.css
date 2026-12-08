@@ -249,3 +249,8 @@ details.more-alt summary::-webkit-details-marker{display:none}
 .pbtn{width:100%;margin-top:7px;padding:12px;border-radius:14px;border:0;background:var(--accent);color:#fff;font:inherit;font-weight:800;font-size:12.5px;cursor:pointer}
 .frow[hidden]{display:none}
 .frow .fn{unicode-bidi:plaintext;text-align:start}
+
+.lead-note{background:var(--soft,#eaf2ef);border:1px solid #cfe2db;border-radius:12px;padding:10px 12px;margin:8px 0 10px;font-size:12.5px;line-height:1.6;color:var(--accent-ink,#14453b)}
+.badge.ref{background:#eef1f1;color:var(--muted,#5f6b76)}
+.why{display:block;color:var(--muted,#5f6b76);font-size:11px;margin-top:2px}
+.ref-note{margin-top:8px}

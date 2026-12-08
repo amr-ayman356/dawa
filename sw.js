@@ -1,6 +1,7 @@
 /* Offline shell for دليل الدوا. Static assets only; no third-party requests.
    Bump CACHE when publishing new data or assets so returning visitors get the update. */
-var CACHE = 'dawa-v8';
+var PREFIX = 'dawa:';
+var CACHE = PREFIX + 'shell-v9';
 var ASSETS = [
   './',
   './index.html',
@@ -29,7 +30,7 @@ self.addEventListener('install', function (e) {
 self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) {
+      return Promise.all(keys.filter(function (k) { return k.indexOf(PREFIX) === 0 && k !== CACHE; }).map(function (k) {
         return caches.delete(k);
       }));
     }).then(function () { return self.clients.claim(); })
